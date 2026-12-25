@@ -4,8 +4,7 @@ name: Build Liquid Glass Weather APK
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [ main ]
 
 permissions:
   contents: read
@@ -24,119 +23,11 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Extract project ZIP
+      - name: Extract Project
         run: |
           set -e
-
-          ZIP="LiquidGlassWeather-Android-Project.zip"
-
-          if [ ! -f "$ZIP" ]; then
-            echo "Project ZIP not found!"
-            exit 1
-          fi
-
-          mkdir -p project
-          unzip -q "$ZIP" -d project
-          cp -R project/. .
-
-          test -f app/build.gradle.kts
-          test -f app/src/main/java/com/nexora/liquidglassweather/MainActivity.kt
-          test -f app/src/main/java/com/nexora/liquidglassweather/WeatherWidget.kt
-
-      - name: Fix Kotlin source errors
-        run: |
-          set -e
-
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-
-          main = Path(
-              "app/src/main/java/com/nexora/liquidglassweather/MainActivity.kt"
-          )
-
-          source = main.read_text(encoding="utf-8")
-
-          old = 'hint = "مثلاً Tehran یا Paris"'
-          new = 'this.hint = "مثلاً Tehran یا Paris"'
-
-          if old not in source:
-              raise SystemExit("MainActivity hint line not found")
-
-          source = source.replace(old, new)
-          main.write_text(source, encoding="utf-8")
-
-          widget = Path(
-              "app/src/main/java/com/nexora/liquidglassweather/WeatherWidget.kt"
-          )
-
-          source = widget.read_text(encoding="utf-8")
-
-          source = re.sub(
-              r'\b(0x[89a-fA-F][0-9a-fA-F]{7})(?!\.toInt\(\))',
-              r'\1.toInt()',
-              source
-          )
-
-          widget.write_text(source, encoding="utf-8")
-
-          print("Kotlin source fixes applied successfully")
-          PY
-
-      - name: Fix Java and Kotlin JVM targets
-        run: |
-          cat > app/build.gradle.kts <<'EOF'
-          plugins {
-              id("com.android.application")
-              id("org.jetbrains.kotlin.android")
-          }
-
-          android {
-              namespace = "com.nexora.liquidglassweather"
-              compileSdk = 35
-
-              defaultConfig {
-                  applicationId = "com.nexora.liquidglassweather"
-                  minSdk = 26
-                  targetSdk = 35
-                  versionCode = 1
-                  versionName = "1.0"
-              }
-
-              compileOptions {
-                  sourceCompatibility = JavaVersion.VERSION_17
-                  targetCompatibility = JavaVersion.VERSION_17
-              }
-
-              kotlinOptions {
-                  jvmTarget = "17"
-              }
-          }
-          EOF
-
-      - name: Install Android SDK
-        run: |
-          set -e
-
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
-
-          echo "SDK: $SDK_ROOT"
-
-          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" \
-            -type f -name sdkmanager 2>/dev/null \
-            | sort -V | tail -n 1)
-
-          if [ -z "$SDKMANAGER" ]; then
-            echo "SDK Manager not found!"
-            exit 1
-          fi
-
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses || true
-
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
-            "platforms;android-35" \
-            "build-tools;35.0.0" \
-            "platform-tools"
+          unzip -q LiquidGlassWeather-Android-Project.zip -d extracted
+          cp -R extracted/. .
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -144,18 +35,15 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build APK
-        run: |
-          gradle assembleDebug --no-daemon
+        run: gradle --no-daemon clean assembleDebug
 
       - name: Verify APK
         run: |
-          test -f app/build/outputs/apk/debug/app-debug.apk
-          ls -lh app/build/outputs/apk/debug/app-debug.apk
+          test -s app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: LiquidGlassWeather-APK
+          name: LiquidGlassWeather-v1.1
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-          retention-days: 7
