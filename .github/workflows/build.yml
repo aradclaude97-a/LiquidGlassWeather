@@ -15,38 +15,75 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Download repository
       - name: Checkout
         uses: actions/checkout@v4
 
-      # 2. Setup Java 17
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # 3. Extract project ZIP
       - name: Extract project ZIP
         run: |
           set -e
 
-          if [ ! -f LiquidGlassWeather-Android-Project.zip ]; then
+          ZIP="LiquidGlassWeather-Android-Project.zip"
+
+          if [ ! -f "$ZIP" ]; then
             echo "Project ZIP not found!"
             exit 1
           fi
 
           mkdir -p project
-          unzip -q LiquidGlassWeather-Android-Project.zip -d project
+          unzip -q "$ZIP" -d project
           cp -R project/. .
 
-          if [ ! -f app/build.gradle.kts ]; then
-            echo "Android project not found after extraction!"
-            exit 1
-          fi
+          test -f app/build.gradle.kts
+          test -f app/src/main/java/com/nexora/liquidglassweather/MainActivity.kt
+          test -f app/src/main/java/com/nexora/liquidglassweather/WeatherWidget.kt
 
-      # 4. Fix Java and Kotlin JVM targets
-      - name: Fix JVM Target
+      - name: Fix Kotlin source errors
+        run: |
+          set -e
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          main = Path(
+              "app/src/main/java/com/nexora/liquidglassweather/MainActivity.kt"
+          )
+
+          source = main.read_text(encoding="utf-8")
+
+          old = 'hint = "مثلاً Tehran یا Paris"'
+          new = 'this.hint = "مثلاً Tehran یا Paris"'
+
+          if old not in source:
+              raise SystemExit("MainActivity hint line not found")
+
+          source = source.replace(old, new)
+          main.write_text(source, encoding="utf-8")
+
+          widget = Path(
+              "app/src/main/java/com/nexora/liquidglassweather/WeatherWidget.kt"
+          )
+
+          source = widget.read_text(encoding="utf-8")
+
+          source = re.sub(
+              r'\b(0x[89a-fA-F][0-9a-fA-F]{7})(?!\.toInt\(\))',
+              r'\1.toInt()',
+              source
+          )
+
+          widget.write_text(source, encoding="utf-8")
+
+          print("Kotlin source fixes applied successfully")
+          PY
+
+      - name: Fix Java and Kotlin JVM targets
         run: |
           cat > app/build.gradle.kts <<'EOF'
           plugins {
@@ -77,22 +114,17 @@ jobs:
           }
           EOF
 
-      # 5. Configure Android SDK
       - name: Install Android SDK
         run: |
           set -e
 
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
 
-          echo "Android SDK: $SDK_ROOT"
-
-          if [ ! -d "$SDK_ROOT" ]; then
-            echo "Android SDK directory not found!"
-            exit 1
-          fi
+          echo "SDK: $SDK_ROOT"
 
           SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" \
-            -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)
+            -type f -name sdkmanager 2>/dev/null \
+            | sort -V | tail -n 1)
 
           if [ -z "$SDKMANAGER" ]; then
             echo "SDK Manager not found!"
@@ -106,33 +138,20 @@ jobs:
             "build-tools;35.0.0" \
             "platform-tools"
 
-          echo "ANDROID_HOME=$SDK_ROOT" >> $GITHUB_ENV
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> $GITHUB_ENV
-
-      # 6. Setup Gradle
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      # 7. Build APK
       - name: Build APK
         run: |
           gradle assembleDebug --no-daemon
 
-      # 8. Check APK
       - name: Verify APK
         run: |
-          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -f app/build/outputs/apk/debug/app-debug.apk
+          ls -lh app/build/outputs/apk/debug/app-debug.apk
 
-          if [ ! -f "$APK" ]; then
-            echo "APK file was not generated!"
-            exit 1
-          fi
-
-          ls -lh "$APK"
-
-      # 9. Upload APK
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
